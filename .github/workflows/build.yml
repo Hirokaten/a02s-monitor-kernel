@@ -1,0 +1,72 @@
+name: Build Kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Reassemble and extract kernel source
+        run: |
+          cat Kernel.tar.gz.part* > Kernel.tar.gz
+          echo "$(cat Kernel.tar.gz.sha256)  Kernel.tar.gz" | sha256sum -c -
+          mkdir -p ksrc
+          tar -xzf Kernel.tar.gz -C ksrc
+          echo "extracted files: $(find ksrc -type f | wc -l)"
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev make device-tree-compiler git zip ccache build-essential libtinfo5 lib32z1 lib32stdc++6 python2
+          sudo ln -sf /usr/bin/python2 /usr/bin/python
+
+      - name: Clone toolchains
+        run: |
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git gcc64
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
+          git clone --depth=1 -b tools https://github.com/RyuujiX/android-kernel-tools.git clang-tools
+
+      - name: Build kernel
+        run: |
+          export PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/bin:$PWD/gcc64/bin:$PWD/gcc32/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/lib64:$LD_LIBRARY_PATH"
+          export ARCH=arm64
+          export KBUILD_BUILD_USER=dpi
+          export KBUILD_BUILD_HOST=VPDJR212
+
+          cd ksrc
+
+          # neutralize Samsung's gcc-wrapper (plain passthrough to the real compiler)
+          printf '%s\n' '#!/usr/bin/env python2' 'import sys, subprocess' 'sys.exit(subprocess.call(sys.argv[1:]))' > scripts/gcc-wrapper.py
+          chmod +x scripts/gcc-wrapper.py
+          # drop -Werror everywhere so the tree builds on a newer clang
+          find . \( -name 'Makefile*' -o -name 'Kbuild*' -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
+          : > .scmversion
+          chmod +x tools/dtc || true
+
+          ARGS="O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- DTC_EXT=$PWD/tools/dtc CONFIG_BUILD_ARM64_DT_OVERLAY=y"
+
+          mkdir -p out
+          make $ARGS a02q_cis_open_defconfig
+          ./scripts/config --file out/.config --set-str LOCALVERSION "-26302074" --disable LOCALVERSION_AUTO
+          make $ARGS olddefconfig
+
+          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
+          cp out/.config out/config.txt
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-official-s8
+          path: |
+            ksrc/out/arch/arm64/boot/Image*
+            ksrc/out/config.txt
