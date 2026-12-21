@@ -68,7 +68,22 @@ jobs:
 
           mkdir -p out
           make $ARGS a02q_cis_open_defconfig
+
+          # --- monitor mode: enable the open wcn36xx + mac80211 stack and its qcom transport ---
+          ./scripts/config --file out/.config \
+            -e MAC80211 -e MAC80211_RC_MINSTREL \
+            -e CFG80211 -e CFG80211_WEXT -e NL80211_TESTMODE \
+            -e WLAN_VENDOR_ATH -e WCN36XX -e WCN36XX_DEBUGFS \
+            -e REMOTEPROC -e QCOM_MDT_LOADER \
+            -e QCOM_SMEM -e QCOM_SMD -e RPMSG -e RPMSG_QCOM_SMD \
+            -e QCOM_SMP2P -e QCOM_SMSM -e QCOM_WCNSS_CTRL -e QCOM_WCNSS_PIL
           make $ARGS olddefconfig
+
+          echo "=== resulting state of the wifi symbols ==="
+          for s in MAC80211 CFG80211 WLAN_VENDOR_ATH WCN36XX REMOTEPROC QCOM_SMEM QCOM_SMD RPMSG_QCOM_SMD QCOM_SMP2P QCOM_WCNSS_CTRL QCOM_WCNSS_PIL MSM_SMEM; do
+            grep -E "^(CONFIG_$s=|# CONFIG_$s is not set)" out/.config || echo "CONFIG_$s (absent)"
+          done
+
           make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
           cp out/.config out/config.txt
           ls -l out/arch/arm64/boot/Image || true
