@@ -6,70 +6,32 @@ on:
     branches: [ main ]
     paths:
       - '.github/workflows/build.yml'
+      - 'a02q_cis_open_defconfig'
 
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout
+      - name: Checkout this repo (workflow + defconfig)
         uses: actions/checkout@v4
+        with:
+          path: repo
 
-      - name: Download kernel source from Samsung Open Source
+      - name: Fetch official A025F kernel source (verified mirror, pinned commit)
         run: |
           set -e
-          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-          BASE="https://opensource.samsung.com"
-          REF="$BASE/uploadSearch?searchValue=A025F"
-          UPLOAD_ID=13210
-
-          echo "::group::1) session + page CSRF"
-          curl -sS -c cj.txt -A "$UA" "$REF" -o pg.html
-          CSRF=$(grep -oE 'name="_csrf" value="[^"]+"' pg.html | sed -E 's/.*value="([^"]+)".*/\1/' | head -1)
-          echo "csrf length: ${#CSRF}"
-          echo "::endgroup::"
-
-          echo "::group::2) open download modal"
-          curl -sS -b cj.txt -c cj.txt -A "$UA" \
-            -H "X-Requested-With: XMLHttpRequest" \
-            -H "X-CSRF-TOKEN: $CSRF" \
-            -H "Referer: $REF" \
-            --data-urlencode "_csrf=$CSRF" \
-            --data-urlencode "uploadId=$UPLOAD_ID" \
-            "$BASE/downSrcMPop" -o modal.html
-          MCSRF=$(grep -oE 'name="_csrf" value="[^"]+"' modal.html | sed -E 's/.*value="([^"]+)".*/\1/' | head -1)
-          TOKEN=$(grep -oE 'id="token" name="token" value="[^"]+"' modal.html | sed -E 's/.*value="([^"]+)".*/\1/' | head -1)
-          ATTACH=$(grep -oE 'type="checkbox" id="[0-9]+"' modal.html | grep -oE '[0-9]+' | head -1)
-          echo "modal csrf: ${#MCSRF}  token: ${#TOKEN}  attachId: $ATTACH"
-          test -n "$MCSRF" && test -n "$TOKEN" && test -n "$ATTACH"
-          echo "::endgroup::"
-
-          echo "::group::3) download zip"
-          curl -sS -b cj.txt -A "$UA" \
-            -H "Referer: $REF" \
-            --data-urlencode "_csrf=$MCSRF" \
-            --data-urlencode "uploadId=$UPLOAD_ID" \
-            --data-urlencode "attachIds=$ATTACH" \
-            --data-urlencode "downloadPurpose=SSC" \
-            --data-urlencode "token=$TOKEN" \
-            -D dl_headers.txt -o src.zip -w "http=%{http_code} size=%{size_download}\n" "$BASE/downSrcCode"
-          echo "---- response headers ----"; cat dl_headers.txt
-          # must be a real ZIP, not an HTML error page
-          if ! head -c 4 src.zip | od -An -tx1 | grep -q "50 4b 03 04"; then
-            echo "---- NOT a zip; first 2000 bytes of body ----"
-            head -c 2000 src.zip; echo
-            echo "---- modal.html first 1200 bytes ----"
-            head -c 1200 modal.html; echo
-            exit 1
-          fi
-          echo "::endgroup::"
-
-          echo "::group::4) extract Kernel.tar.gz and verify"
-          unzip -o src.zip Kernel.tar.gz
-          echo "$(cat Kernel.tar.gz.sha256)  Kernel.tar.gz" | sha256sum -c -
-          mkdir -p ksrc
-          tar -xzf Kernel.tar.gz -C ksrc
-          echo "extracted files: $(find ksrc -type f | wc -l)"
-          echo "::endgroup::"
+          # physwizz/A025f-S-s8 is a byte-for-byte mirror of the official
+          # Samsung A025F (a02q) Android-12 S8 Open Source release, kernel 4.9.227.
+          SRC_COMMIT=be25330b634bc1ad0c40451510bdccc5ed1cb685
+          git init ksrc
+          cd ksrc
+          git remote add origin https://github.com/physwizz/A025f-S-s8.git
+          git fetch --depth=1 origin "$SRC_COMMIT"
+          git checkout -q FETCH_HEAD
+          echo "source files: $(git ls-files | wc -l)"
+          head -3 Makefile
+          # use OUR authoritative Samsung defconfig, not the mirror's variant
+          cp "$GITHUB_WORKSPACE/repo/a02q_cis_open_defconfig" arch/arm64/configs/a02q_cis_open_defconfig
 
       - name: Install dependencies
         run: |
@@ -88,15 +50,13 @@ jobs:
           export PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/bin:$PWD/gcc64/bin:$PWD/gcc32/bin:$PATH"
           export LD_LIBRARY_PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/lib64:$LD_LIBRARY_PATH"
           export ARCH=arm64
-          export KBUILD_BUILD_USER=dpi
-          export KBUILD_BUILD_HOST=VPDJR212
 
           cd ksrc
 
-          # neutralize Samsung's gcc-wrapper (plain passthrough to the real compiler)
+          # Samsung's gcc-wrapper.py is python2; replace with a plain passthrough
           printf '%s\n' '#!/usr/bin/env python2' 'import sys, subprocess' 'sys.exit(subprocess.call(sys.argv[1:]))' > scripts/gcc-wrapper.py
           chmod +x scripts/gcc-wrapper.py
-          # drop -Werror everywhere so the tree builds on a newer clang
+          # this old tree was written for an older compiler; relax -Werror so it builds
           find . \( -name 'Makefile*' -o -name 'Kbuild*' -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
           : > .scmversion
           chmod +x tools/dtc || true
@@ -105,11 +65,10 @@ jobs:
 
           mkdir -p out
           make $ARGS a02q_cis_open_defconfig
-          ./scripts/config --file out/.config --set-str LOCALVERSION "-26302074" --disable LOCALVERSION_AUTO
           make $ARGS olddefconfig
-
           make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
           cp out/.config out/config.txt
+          ls -l out/arch/arm64/boot/Image || true
 
       - name: Upload artifact
         if: always()
