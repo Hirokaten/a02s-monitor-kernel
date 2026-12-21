@@ -51,10 +51,16 @@ jobs:
             --data-urlencode "attachIds=$ATTACH" \
             --data-urlencode "downloadPurpose=SSC" \
             --data-urlencode "token=$TOKEN" \
-            -o src.zip "$BASE/downSrcCode"
-          ls -l src.zip
+            -D dl_headers.txt -o src.zip -w "http=%{http_code} size=%{size_download}\n" "$BASE/downSrcCode"
+          echo "---- response headers ----"; cat dl_headers.txt
           # must be a real ZIP, not an HTML error page
-          head -c 4 src.zip | od -An -tx1 | grep -q "50 4b 03 04"
+          if ! head -c 4 src.zip | od -An -tx1 | grep -q "50 4b 03 04"; then
+            echo "---- NOT a zip; first 2000 bytes of body ----"
+            head -c 2000 src.zip; echo
+            echo "---- modal.html first 1200 bytes ----"
+            head -c 1200 modal.html; echo
+            exit 1
+          fi
           echo "::endgroup::"
 
           echo "::group::4) extract Kernel.tar.gz and verify"
