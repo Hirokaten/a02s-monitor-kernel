@@ -32,6 +32,9 @@ jobs:
           head -3 Makefile
           # use OUR authoritative Samsung defconfig, not the mirror's variant
           cp "$GITHUB_WORKSPACE/repo/a02q_cis_open_defconfig" arch/arm64/configs/a02q_cis_open_defconfig
+          # the mirror added KernelSU; drop its dangling Kconfig/Makefile refs so we build plain stock
+          sed -i '/kernelsu/d' drivers/Kconfig drivers/Makefile 2>/dev/null || true
+          grep -q kernelsu drivers/Kconfig && echo "WARN: kernelsu still referenced" || echo "kernelsu refs removed"
 
       - name: Install dependencies
         run: |
