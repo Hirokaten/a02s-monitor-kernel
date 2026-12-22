@@ -153,6 +153,54 @@ jobs:
             echo "PATCHED prima module NOT built (see build_modules.log) - do NOT mask; diagnose root cause" | tee -a RESULTS.txt
           fi
 
+      - name: Pack MINIMAL flash payload (compressed kernel + debug-stripped module)
+        if: always()
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p minimal
+          : > minimal/PAYLOAD.txt
+          echo "== minimal flash payload (matched pair from THIS run) ==" | tee -a minimal/PAYLOAD.txt
+          # compressed kernel (phone will gunzip back to raw Image before magiskboot)
+          if [ -f ksrc/out/arch/arm64/boot/Image ]; then
+            gzip -9 -c ksrc/out/arch/arm64/boot/Image > minimal/Image.gz
+            echo "Image     : $(stat -c%s ksrc/out/arch/arm64/boot/Image) bytes" | tee -a minimal/PAYLOAD.txt
+            echo "Image.gz  : $(stat -c%s minimal/Image.gz) bytes" | tee -a minimal/PAYLOAD.txt
+            sha256sum ksrc/out/arch/arm64/boot/Image | tee -a minimal/PAYLOAD.txt
+          else
+            echo "NO Image (kernel build failed)" | tee -a minimal/PAYLOAD.txt
+          fi
+          # debug-stripped module: removes ONLY .debug* sections; keeps .modinfo
+          # (vermagic/srcversion) and __versions (modversion CRCs) intact -> still loads
+          STRIP="$GITHUB_WORKSPACE/gcc64/bin/aarch64-linux-android-strip"
+          if [ -f pronto_wlan.ko.built ]; then
+            cp pronto_wlan.ko.built minimal/pronto_wlan.ko
+            if [ -x "$STRIP" ]; then
+              "$STRIP" --strip-debug minimal/pronto_wlan.ko || cp pronto_wlan.ko.built minimal/pronto_wlan.ko
+            fi
+            echo "ko built  : $(stat -c%s pronto_wlan.ko.built) bytes" | tee -a minimal/PAYLOAD.txt
+            echo "ko strip  : $(stat -c%s minimal/pronto_wlan.ko) bytes" | tee -a minimal/PAYLOAD.txt
+            sha256sum minimal/pronto_wlan.ko | tee -a minimal/PAYLOAD.txt
+            # confirm the stripped module still carries vermagic + modversions
+            modinfo minimal/pronto_wlan.ko | grep -iE 'vermagic|srcversion' | tee -a minimal/PAYLOAD.txt || true
+            echo "stripped import CRC count: $(modprobe --dump-modversions minimal/pronto_wlan.ko | wc -l)" | tee -a minimal/PAYLOAD.txt
+          else
+            echo "NO module built" | tee -a minimal/PAYLOAD.txt
+          fi
+          echo "== TOTAL minimal payload ==" | tee -a minimal/PAYLOAD.txt
+          du -b -c minimal/Image.gz minimal/pronto_wlan.ko 2>/dev/null | tail -1 | tee -a minimal/PAYLOAD.txt
+          cat minimal/PAYLOAD.txt
+
+      - name: Upload MINIMAL flash payload (small download)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sta-mon-minimal
+          compression-level: 0
+          path: |
+            minimal/Image.gz
+            minimal/pronto_wlan.ko
+            minimal/PAYLOAD.txt
+
       - name: Upload inject-patch build artifacts
         if: always()
         uses: actions/upload-artifact@v4
