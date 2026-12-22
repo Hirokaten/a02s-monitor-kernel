@@ -1,0 +1,170 @@
+name: Inject-patch build - physwizz kernel + PATCHED LeonelArtuzi prima (SIG_FORCE off)
+
+# Step 11 (DRAFT injection patch). Same controlled pipeline as
+# build-research-kernel.yml, but after copying the LeonelArtuzi prima source into
+# the physwizz kernel tree it applies patches/0001-hackerphone-monitor-tx-draft.py,
+# which activates the dormant monitor-mode mgmt-TX path in hdd_mon_hard_start_xmit
+# (instead of the stock drop stub). GOAL: prove the patch COMPILES and the module
+# still LINKS (0 unresolved symbols). It assembles NO boot.img, flashes nothing,
+# loads nothing on any phone. A clean build proves BUILD-LEVEL validity only - NOT
+# that injection works on air (firmware session gate + INIT_WORK hardening are gated
+# to a later, separately-approved on-air test). Errors are NOT masked.
+#
+# Triggered by pushing this file, or manually (workflow_dispatch).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-prima-inject-patch.yml'
+      - 'patches/0001-hackerphone-monitor-tx-draft.py'
+
+permissions:
+  contents: read
+
+jobs:
+  inject-patch-build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout this repo (defconfig + patch + abi compare + device reference)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: Fetch physwizz A025F kernel (pinned) + inject + PATCH LeonelArtuzi prima
+        run: |
+          set -e
+          # --- physwizz: Samsung A025F(cis) OSS kernel 4.9.227 (base; NOTE: this
+          #     mirror carries a vermagic-bypass + KernelSU - fine for a compile
+          #     test, see CIS_OSS_FINDINGS.md; genuine OSS is the flashable base) ---
+          PHYS_COMMIT=be25330b634bc1ad0c40451510bdccc5ed1cb685
+          git init ksrc
+          cd ksrc
+          git remote add origin https://github.com/physwizz/A025f-S-s8.git
+          git fetch --depth=1 origin "$PHYS_COMMIT"
+          git checkout -q FETCH_HEAD
+          echo "physwizz source files: $(git ls-files | wc -l)"
+          head -3 Makefile
+          cp "$GITHUB_WORKSPACE/repo/a02q_cis_open_defconfig" arch/arm64/configs/a02q_cis_open_defconfig
+          sed -i '/kernelsu/d' drivers/Kconfig drivers/Makefile 2>/dev/null || true
+
+          # --- LeonelArtuzi: fetch ONLY to lift drivers/staging/prima ---
+          LEON_COMMIT=60cf5057cf50af9f6ca5d4d5164e0e6c32813b1c
+          cd "$GITHUB_WORKSPACE"
+          git init leon
+          cd leon
+          git remote add origin https://github.com/LeonelArtuzi/android_kernel_samsung_a02q.git
+          git fetch --depth=1 origin "$LEON_COMMIT"
+          git checkout -q FETCH_HEAD
+          test -f drivers/staging/prima/CORE/MAC/inc/qwlan_version.h && \
+            grep QWLAN_VERSIONSTR drivers/staging/prima/CORE/MAC/inc/qwlan_version.h || true
+
+          # --- inject prima into the physwizz tree ---
+          cp -a drivers/staging/prima "$GITHUB_WORKSPACE/ksrc/drivers/staging/prima"
+          cd "$GITHUB_WORKSPACE/ksrc"
+          grep -q 'drivers/staging/prima/Kconfig' drivers/staging/Kconfig \
+            || sed -i '/source "drivers\/staging\/qcacld-3.0\/Kconfig"/a source "drivers/staging/prima/Kconfig"' drivers/staging/Kconfig
+          grep -q 'prima/' drivers/staging/Makefile \
+            || echo 'obj-$(CONFIG_PRONTO_WLAN) += prima/' >> drivers/staging/Makefile
+          test -d drivers/staging/prima/CORE || { echo "ERROR: prima source not injected"; exit 1; }
+
+          # --- APPLY the DRAFT monitor-TX injection patch (step 11) ---
+          TXRX="$GITHUB_WORKSPACE/ksrc/drivers/staging/prima/CORE/HDD/src/wlan_hdd_tx_rx.c"
+          python3 "$GITHUB_WORKSPACE/repo/patches/0001-hackerphone-monitor-tx-draft.py" "$TXRX"
+          echo "=== patched hdd_mon_hard_start_xmit (head) ==="
+          grep -n 'HACKERPHONE DRAFT' "$TXRX" || { echo "ERROR: patch marker missing"; exit 1; }
+          grep -nE 'schedule_work|hdd_get_adapter\(.*WLAN_HDD_SOFTAP|hdd_list_insert_back_size' "$TXRX" || true
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev make device-tree-compiler git zip ccache build-essential libtinfo5 lib32z1 lib32stdc++6 python2 kmod
+          sudo ln -sf /usr/bin/python2 /usr/bin/python
+
+      - name: Clone toolchains
+        run: |
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git gcc64
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
+          git clone --depth=1 -b tools https://github.com/RyuujiX/android-kernel-tools.git clang-tools
+
+      - name: Build physwizz kernel (SIG_FORCE off) + PATCHED prima module
+        run: |
+          set -o pipefail
+          export PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/bin:$PWD/gcc64/bin:$PWD/gcc32/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/lib64:$LD_LIBRARY_PATH"
+          export ARCH=arm64
+          cd ksrc
+          printf '%s\n' '#!/usr/bin/env python2' 'import sys, subprocess' 'sys.exit(subprocess.call(sys.argv[1:]))' > scripts/gcc-wrapper.py
+          chmod +x scripts/gcc-wrapper.py
+          find . \( -name 'Makefile*' -o -name 'Kbuild*' -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
+          : > .scmversion
+          chmod +x tools/dtc || true
+          ARGS="O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- DTC_EXT=$PWD/tools/dtc CONFIG_BUILD_ARM64_DT_OVERLAY=y"
+          mkdir -p out
+          make $ARGS a02q_cis_open_defconfig
+          ./scripts/config --file out/.config -d MODULE_SIG_FORCE -m PRONTO_WLAN -e MODVERSIONS -e MODULES
+          make $ARGS olddefconfig
+          echo "=== config state ==="
+          grep -E '^(CONFIG_MODULE_SIG_FORCE|# CONFIG_MODULE_SIG_FORCE|CONFIG_PRONTO_WLAN|CONFIG_MODVERSIONS|CONFIG_MODULES|CONFIG_WCNSS_CORE_PRONTO)' out/.config || true
+          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error" 2>&1 | tee ../build_kernel.log
+          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error" modules 2>&1 | tee ../build_modules.log
+          ls -l out/arch/arm64/boot/Image* || true
+          cp out/.config ../out_config.txt
+          cp out/Module.symvers ../Module.symvers || true
+          find "$PWD/out" \( -name 'wlan.ko' -o -name 'pronto_wlan.ko' \) | tee /tmp/ko_list.txt
+
+      - name: Verify patch compiled, Image, vermagic, CRC, unresolved symbols
+        if: always()
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          : > RESULTS.txt
+          echo "## DRAFT monitor-TX patch: compile evidence" | tee -a RESULTS.txt
+          grep -niE 'wlan_hdd_tx_rx\.(o|c).*error|error:.*hdd_mon_hard_start_xmit|hdd_mon_hard_start_xmit.*error' build_modules.log build_kernel.log | tee -a RESULTS.txt || echo "no compile error referencing the patched function" | tee -a RESULTS.txt
+
+          echo "## kernel Image" | tee -a RESULTS.txt
+          if ls ksrc/out/arch/arm64/boot/Image >/dev/null 2>&1; then
+            cp ksrc/out/arch/arm64/boot/Image* . 2>/dev/null || true
+            file ksrc/out/arch/arm64/boot/Image | tee -a RESULTS.txt
+            echo "Image size: $(stat -c%s ksrc/out/arch/arm64/boot/Image) bytes" | tee -a RESULTS.txt
+          else
+            echo "NO Image produced (kernel build failed - see build_kernel.log)" | tee -a RESULTS.txt
+          fi
+
+          echo "## MODULE_SIG_FORCE state (expect disabled)" | tee -a RESULTS.txt
+          grep -E 'MODULE_SIG_FORCE' ksrc/out/.config | tee -a RESULTS.txt || echo "absent/disabled" | tee -a RESULTS.txt
+
+          echo "## unresolved symbols / modpost warnings (cross-tree + patch link signal)" | tee -a RESULTS.txt
+          grep -niE 'undefined!|No rule to make|Section mismatch|modpost:.*(error|warning)|unknown symbol|relocation' build_kernel.log build_modules.log | tee -a RESULTS.txt || echo "none found" | tee -a RESULTS.txt
+
+          N=$(grep -cve '^[[:space:]]*$' /tmp/ko_list.txt 2>/dev/null || echo 0)
+          echo "## prima module count: $N" | tee -a RESULTS.txt
+          if [ "$N" = "1" ]; then
+            KO=$(grep -ve '^[[:space:]]*$' /tmp/ko_list.txt)
+            echo "prima module: $KO" | tee -a RESULTS.txt
+            cp "$KO" pronto_wlan.ko.built
+            echo "## modinfo" | tee -a RESULTS.txt
+            modinfo "$KO" | grep -iE 'vermagic|depends|name|srcversion|intree' | tee -a RESULTS.txt
+            modprobe --dump-modversions "$KO" | sort > built_modversions.txt
+            echo "built import CRC count: $(wc -l < built_modversions.txt)" | tee -a RESULTS.txt
+            echo "## CRC compare vs device stock module (expect unchanged: patch adds no new imports)" | tee -a RESULTS.txt
+            bash repo/abi/compare_modversions.sh built_modversions.txt repo/abi/device_pronto_wlan_modversions.txt abi_report.txt || true
+            tail -12 abi_report.txt | tee -a RESULTS.txt
+          else
+            echo "PATCHED prima module NOT built (see build_modules.log) - do NOT mask; diagnose root cause" | tee -a RESULTS.txt
+          fi
+
+      - name: Upload inject-patch build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: research-kernel-inject-patch
+          path: |
+            RESULTS.txt
+            Image*
+            pronto_wlan.ko.built
+            out_config.txt
+            Module.symvers
+            built_modversions.txt
+            abi_report.txt
+            build_kernel.log
+            build_modules.log
