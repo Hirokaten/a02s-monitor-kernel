@@ -79,14 +79,22 @@ jobs:
           # full kernel build first (produces Module.symvers needed for __versions)
           make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
           make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error" modules
-          echo "=== locate built prima module ==="
-          find out -name 'wlan.ko' -o -name 'pronto_wlan.ko' | tee /tmp/ko_list.txt
+          echo "=== locate built prima module (absolute path for next step) ==="
+          find "$PWD/out" \( -name 'wlan.ko' -o -name 'pronto_wlan.ko' \) | tee /tmp/ko_list.txt
 
       - name: Extract module ABI facts + compare 279 CRCs
         run: |
           set -e
-          KO=$(head -1 /tmp/ko_list.txt)
-          test -n "$KO" || { echo "ERROR: prima module not built"; exit 1; }
+          cd "$GITHUB_WORKSPACE"
+          # require EXACTLY ONE non-empty module path (no silent head -1)
+          N=$(grep -cve '^[[:space:]]*$' /tmp/ko_list.txt || true)
+          if [ "$N" -ne 1 ]; then
+            echo "ERROR: expected exactly one prima module, found $N:"
+            cat /tmp/ko_list.txt
+            exit 1
+          fi
+          KO=$(grep -ve '^[[:space:]]*$' /tmp/ko_list.txt)
+          echo "prima module: $KO"
           cp "$KO" "$GITHUB_WORKSPACE/pronto_wlan.ko.built"
           echo "=== modinfo (vermagic/arch/depends) ===" | tee abi_modinfo.txt
           modinfo "$KO" | grep -iE 'vermagic|depends|name|srcversion|intree' | tee -a abi_modinfo.txt
@@ -97,7 +105,8 @@ jobs:
             built_modversions.txt \
             "$GITHUB_WORKSPACE/repo/abi/device_pronto_wlan_modversions.txt" \
             abi_report.txt
-          cp built_modversions.txt abi_modinfo.txt abi_report.txt "$GITHUB_WORKSPACE/" || true
+          # reports are written directly into $GITHUB_WORKSPACE (step CWD + upload
+          # root); no redundant self-copy, so no masked error (removed old || true)
 
       - name: Upload ABI probe artifacts
         if: always()
