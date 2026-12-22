@@ -19,6 +19,7 @@ on:
       - '.github/workflows/build-prima-inject-sta-mon.yml'
       - 'patches/0002-hackerphone-sta-mon-inject.py'
       - 'patches/0003-hackerphone-mon-netdev-tx-enable.py'
+      - 'patches/0004-hackerphone-p2psend-probe.py'
 
 permissions:
   contents: read
@@ -80,6 +81,11 @@ jobs:
           python3 "$GITHUB_WORKSPACE/repo/patches/0003-hackerphone-mon-netdev-tx-enable.py" "$MAIN"
           echo "=== patched wlan_hdd_main.c monitor netdev TX ==="
           grep -n 'HACKERPHONE 0003' "$MAIN" || { echo "ERROR: 0003 marker missing"; exit 1; }
+          # --- APPLY 0004: capture the REAL p2pSendAction (palSendMBMessage) return in SME ---
+          SME="$GITHUB_WORKSPACE/ksrc/drivers/staging/prima/CORE/SME/src/sme_common/sme_Api.c"
+          python3 "$GITHUB_WORKSPACE/repo/patches/0004-hackerphone-p2psend-probe.py" "$SME"
+          echo "=== patched sme_Api.c p2pSendAction probe ==="
+          grep -n 'HACKERPHONE_P2PSEND' "$SME" || { echo "ERROR: 0004 marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
