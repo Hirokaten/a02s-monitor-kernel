@@ -1,0 +1,111 @@
+name: ABI Probe - unmodified prima pronto_wlan.ko
+
+# SEPARATE target. Manual dispatch ONLY, so it never runs on push and never
+# touches the main "Build Kernel" (build.yml) job. Builds the UNMODIFIED prima
+# driver from the LeonelArtuzi a02q tree with OUR a02q_cis_open_defconfig, then
+# compares its __versions CRC table to the device stock module reference.
+# Full CRC match = positive ABI probe only; it does NOT guarantee insmod and
+# does NOT prove injection. Nothing here flashes or touches a phone.
+
+on:
+  workflow_dispatch:
+
+# Minimal permissions: read-only checkout, no write access, no secrets use,
+# no ability to change repo settings or trigger other workflows.
+permissions:
+  contents: read
+
+jobs:
+  abi-probe:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout this repo (defconfig + compare script + device reference)
+        uses: actions/checkout@v4
+        with:
+          path: repo
+
+      - name: Fetch prima kernel source (LeonelArtuzi a02q, pinned commit)
+        run: |
+          set -e
+          # LeonelArtuzi/android_kernel_samsung_a02q @ lineage-19.1 : a02q kernel
+          # 4.9.227 with drivers/staging/prima (QWLAN_VERSIONSTR 3.0.11.85.9).
+          # RESEARCH source, NOT a proven stock SM-A025F drop.
+          SRC_COMMIT=60cf5057cf50af9f6ca5d4d5164e0e6c32813b1c
+          git init ksrc
+          cd ksrc
+          git remote add origin https://github.com/LeonelArtuzi/android_kernel_samsung_a02q.git
+          git fetch --depth=1 origin "$SRC_COMMIT"
+          git checkout -q FETCH_HEAD
+          echo "source files: $(git ls-files | wc -l)"
+          test -f drivers/staging/prima/CORE/MAC/inc/qwlan_version.h && \
+            grep QWLAN_VERSIONSTR drivers/staging/prima/CORE/MAC/inc/qwlan_version.h
+          # use OUR authoritative SM-A025F(cis) defconfig
+          cp "$GITHUB_WORKSPACE/repo/a02q_cis_open_defconfig" arch/arm64/configs/a02q_cis_open_defconfig
+          sed -i '/kernelsu/d' drivers/Kconfig drivers/Makefile 2>/dev/null || true
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev make device-tree-compiler git zip ccache build-essential libtinfo5 lib32z1 lib32stdc++6 python2 kmod
+          sudo ln -sf /usr/bin/python2 /usr/bin/python
+
+      - name: Clone toolchains
+        run: |
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9.git gcc64
+          git clone --depth=1 -b lineage-19.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9.git gcc32
+          git clone --depth=1 -b tools https://github.com/RyuujiX/android-kernel-tools.git clang-tools
+
+      - name: Build UNMODIFIED prima module
+        run: |
+          export PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/bin:$PWD/gcc64/bin:$PWD/gcc32/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/clang-tools/clang/host/linux-x86/clang-r416183b/lib64:$LD_LIBRARY_PATH"
+          export ARCH=arm64
+          cd ksrc
+          printf '%s\n' '#!/usr/bin/env python2' 'import sys, subprocess' 'sys.exit(subprocess.call(sys.argv[1:]))' > scripts/gcc-wrapper.py
+          chmod +x scripts/gcc-wrapper.py
+          find . \( -name 'Makefile*' -o -name 'Kbuild*' -o -name '*.mk' \) -exec sed -i 's/-Werror[a-zA-Z0-9=,_-]*//g' {} +
+          : > .scmversion
+          chmod +x tools/dtc || true
+          ARGS="O=out ARCH=arm64 CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-android- CROSS_COMPILE_ARM32=arm-linux-androideabi- DTC_EXT=$PWD/tools/dtc CONFIG_BUILD_ARM64_DT_OVERLAY=y"
+          mkdir -p out
+          make $ARGS a02q_cis_open_defconfig
+          # REQUIRED build switch: prima is never set in any a02q defconfig; Samsung
+          # builds it externally with CONFIG_PRONTO_WLAN=m. This enables the module
+          # ONLY; the driver source itself is unmodified. Ensure modversions on.
+          ./scripts/config --file out/.config -m PRONTO_WLAN -e MODVERSIONS -e MODULES
+          make $ARGS olddefconfig
+          echo "=== prima/modversions config state ==="
+          grep -E '^(CONFIG_PRONTO_WLAN|CONFIG_MODVERSIONS|CONFIG_MODULES|CONFIG_WCNSS_CORE_PRONTO|CONFIG_CFG80211|CONFIG_WLAN)=' out/.config || true
+          # full kernel build first (produces Module.symvers needed for __versions)
+          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error"
+          make -j"$(nproc)" $ARGS KCFLAGS="-Wno-error" modules
+          echo "=== locate built prima module ==="
+          find out -name 'wlan.ko' -o -name 'pronto_wlan.ko' | tee /tmp/ko_list.txt
+
+      - name: Extract module ABI facts + compare 279 CRCs
+        run: |
+          set -e
+          KO=$(head -1 /tmp/ko_list.txt)
+          test -n "$KO" || { echo "ERROR: prima module not built"; exit 1; }
+          cp "$KO" "$GITHUB_WORKSPACE/pronto_wlan.ko.built"
+          echo "=== modinfo (vermagic/arch/depends) ===" | tee abi_modinfo.txt
+          modinfo "$KO" | grep -iE 'vermagic|depends|name|srcversion|intree' | tee -a abi_modinfo.txt
+          echo "=== built modversions ==="
+          modprobe --dump-modversions "$KO" | sort > built_modversions.txt
+          wc -l built_modversions.txt
+          bash "$GITHUB_WORKSPACE/repo/abi/compare_modversions.sh" \
+            built_modversions.txt \
+            "$GITHUB_WORKSPACE/repo/abi/device_pronto_wlan_modversions.txt" \
+            abi_report.txt
+          cp built_modversions.txt abi_modinfo.txt abi_report.txt "$GITHUB_WORKSPACE/" || true
+
+      - name: Upload ABI probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prima-abi-probe
+          path: |
+            pronto_wlan.ko.built
+            built_modversions.txt
+            abi_modinfo.txt
+            abi_report.txt
