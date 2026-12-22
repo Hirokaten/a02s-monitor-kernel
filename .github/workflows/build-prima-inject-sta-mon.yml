@@ -18,6 +18,7 @@ on:
     paths:
       - '.github/workflows/build-prima-inject-sta-mon.yml'
       - 'patches/0002-hackerphone-sta-mon-inject.py'
+      - 'patches/0003-hackerphone-mon-netdev-tx-enable.py'
 
 permissions:
   contents: read
@@ -74,6 +75,11 @@ jobs:
           echo "=== patched hdd_mon_hard_start_xmit (head) ==="
           grep -n 'HACKERPHONE DRAFT' "$TXRX" || { echo "ERROR: patch marker missing"; exit 1; }
           grep -nE 'sme_sendAction|hdd_get_adapter\(.*WLAN_HDD_INFRA_STATION|radiotap' "$TXRX" || true
+          # --- APPLY 0003: make the monitor netdev TX-capable (type 803 + carrier/queue up) ---
+          MAIN="$GITHUB_WORKSPACE/ksrc/drivers/staging/prima/CORE/HDD/src/wlan_hdd_main.c"
+          python3 "$GITHUB_WORKSPACE/repo/patches/0003-hackerphone-mon-netdev-tx-enable.py" "$MAIN"
+          echo "=== patched wlan_hdd_main.c monitor netdev TX ==="
+          grep -n 'HACKERPHONE 0003' "$MAIN" || { echo "ERROR: 0003 marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
