@@ -44,6 +44,11 @@ NEW_FUNC = r"""int hdd_mon_hard_start_xmit(struct sk_buff *skb, struct net_devic
    v_U32_t len;
    eHalStatus halStatus;
 
+   /* HACKERPHONE printk probe: raw printk ALWAYS reaches dmesg (bypasses the
+    * wlan VOS_TRACE module/level filter that hid the earlier HDD_DATA logs). */
+   printk(KERN_ERR "HACKERPHONE_XMIT: ENTERED skb_len=%u\n",
+          (unsigned int)(skb ? skb->len : 0));
+
    if (pMonAdapter == NULL)
       goto drop;
    pHddCtx = pMonAdapter->pHddCtx;
@@ -52,8 +57,10 @@ NEW_FUNC = r"""int hdd_mon_hard_start_xmit(struct sk_buff *skb, struct net_devic
 
    /* A STA interface exists only in STA+MON (not in standalone monitor). */
    pStaAdapter = hdd_get_adapter(pHddCtx, WLAN_HDD_INFRA_STATION);
-   if (pStaAdapter == NULL)
+   if (pStaAdapter == NULL) {
+      printk(KERN_ERR "HACKERPHONE_XMIT: reached but NO STA adapter\n");
       goto drop;
+   }
 
    /* skb from the monitor netdev is a raw 802.11 frame, usually prefixed with a
     * radiotap header; strip it (it_version==0; it_len = bytes 2..3, LE). */
@@ -69,22 +76,18 @@ NEW_FUNC = r"""int hdd_mon_hard_start_xmit(struct sk_buff *skb, struct net_devic
    if (len < 24)   /* shorter than an 802.11 MAC header: nothing sensible to TX */
       goto drop;
 
-   /* HACKERPHONE LOG: always report that we reached the TX call and what the
-    * firmware/SME returned, so a one-device test can read accept-vs-reject. */
-   VOS_TRACE( VOS_MODULE_ID_HDD_DATA, VOS_TRACE_LEVEL_ERROR,
-             "%s: HACKERPHONE inject ENTER sessionId=%d frameLen=%d",
-             __func__, (int)pStaAdapter->sessionId, (int)len);
+   printk(KERN_ERR "HACKERPHONE_XMIT: calling sme_sendAction session=%d len=%u\n",
+          (int)pStaAdapter->sessionId, (unsigned int)len);
    halStatus = sme_sendAction(WLAN_HDD_GET_HAL_CTX(pStaAdapter),
                       pStaAdapter->sessionId, buf, len, 0, 1 /*noack*/);
-   VOS_TRACE( VOS_MODULE_ID_HDD_DATA, VOS_TRACE_LEVEL_ERROR,
-             "%s: HACKERPHONE inject sme_sendAction RETURNED %d",
-             __func__, (int)halStatus);
+   printk(KERN_ERR "HACKERPHONE_XMIT: sme_sendAction returned %d\n", (int)halStatus);
    if (eHAL_STATUS_SUCCESS != halStatus)
       goto drop;
    kfree_skb(skb);
    return NETDEV_TX_OK;
 
 drop:
+   printk(KERN_ERR "HACKERPHONE_XMIT: DROP path taken\n");
    VOS_TRACE( VOS_MODULE_ID_HDD_DATA, VOS_TRACE_LEVEL_ERROR,
            "%s: Packet Rcvd at Monitor interface,"
              " Dropping the packet",__func__);
