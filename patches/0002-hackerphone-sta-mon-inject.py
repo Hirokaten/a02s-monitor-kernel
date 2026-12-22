@@ -42,6 +42,7 @@ NEW_FUNC = r"""int hdd_mon_hard_start_xmit(struct sk_buff *skb, struct net_devic
    hdd_context_t *pHddCtx = NULL;
    v_U8_t *buf;
    v_U32_t len;
+   eHalStatus halStatus;
 
    if (pMonAdapter == NULL)
       goto drop;
@@ -68,13 +69,18 @@ NEW_FUNC = r"""int hdd_mon_hard_start_xmit(struct sk_buff *skb, struct net_devic
    if (len < 24)   /* shorter than an 802.11 MAC header: nothing sensible to TX */
       goto drop;
 
-   if (eHAL_STATUS_SUCCESS !=
-          sme_sendAction(WLAN_HDD_GET_HAL_CTX(pStaAdapter),
-                         pStaAdapter->sessionId, buf, len, 0, 1 /*noack*/)) {
-      VOS_TRACE( VOS_MODULE_ID_HDD_DATA, VOS_TRACE_LEVEL_ERROR,
-                "%s: sme_sendAction (STA+MON inject) failed", __func__);
+   /* HACKERPHONE LOG: always report that we reached the TX call and what the
+    * firmware/SME returned, so a one-device test can read accept-vs-reject. */
+   VOS_TRACE( VOS_MODULE_ID_HDD_DATA, VOS_TRACE_LEVEL_ERROR,
+             "%s: HACKERPHONE inject ENTER sessionId=%d frameLen=%d",
+             __func__, (int)pStaAdapter->sessionId, (int)len);
+   halStatus = sme_sendAction(WLAN_HDD_GET_HAL_CTX(pStaAdapter),
+                      pStaAdapter->sessionId, buf, len, 0, 1 /*noack*/);
+   VOS_TRACE( VOS_MODULE_ID_HDD_DATA, VOS_TRACE_LEVEL_ERROR,
+             "%s: HACKERPHONE inject sme_sendAction RETURNED %d",
+             __func__, (int)halStatus);
+   if (eHAL_STATUS_SUCCESS != halStatus)
       goto drop;
-   }
    kfree_skb(skb);
    return NETDEV_TX_OK;
 
