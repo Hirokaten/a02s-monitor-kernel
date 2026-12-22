@@ -47,7 +47,9 @@ static void hp_mon_tx_worker(struct work_struct *w)
    eHalStatus st;
    printk(KERN_ERR "HACKERPHONE_WQ: sme_sendAction session=%d len=%u (process ctx)\n",
           (int)t->sessionId, (unsigned int)t->len);
-   st = sme_sendAction(t->hHal, t->sessionId, t->buf, t->len, 0, 1 /*noack*/);
+   /* noack=0 -> LIM uses halTxFrameWithTxComplete + limP2PActionCnf, so the
+    * firmware TX-complete verdict (txCompleteStatus) is reported (patch 0005). */
+   st = sme_sendAction(t->hHal, t->sessionId, t->buf, t->len, 0, 0 /*ack-tracked*/);
    printk(KERN_ERR "HACKERPHONE_WQ: sme_sendAction returned %d\n", (int)st);
    kfree(t->buf);
    kfree(t);

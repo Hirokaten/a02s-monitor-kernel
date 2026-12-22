@@ -20,6 +20,7 @@ on:
       - 'patches/0002-hackerphone-sta-mon-inject.py'
       - 'patches/0003-hackerphone-mon-netdev-tx-enable.py'
       - 'patches/0004-hackerphone-p2psend-probe.py'
+      - 'patches/0005-hackerphone-fw-txcomplete-probe.py'
 
 permissions:
   contents: read
@@ -86,6 +87,11 @@ jobs:
           python3 "$GITHUB_WORKSPACE/repo/patches/0004-hackerphone-p2psend-probe.py" "$SME"
           echo "=== patched sme_Api.c p2pSendAction probe ==="
           grep -n 'HACKERPHONE_P2PSEND' "$SME" || { echo "ERROR: 0004 marker missing"; exit 1; }
+          # --- APPLY 0005: log the FIRMWARE TX-complete verdict (limP2PActionCnf) ---
+          LIMP2P="$GITHUB_WORKSPACE/ksrc/drivers/staging/prima/CORE/MAC/src/pe/lim/limP2P.c"
+          python3 "$GITHUB_WORKSPACE/repo/patches/0005-hackerphone-fw-txcomplete-probe.py" "$LIMP2P"
+          echo "=== patched limP2P.c firmware tx-complete probe ==="
+          grep -n 'HACKERPHONE_TXCNF' "$LIMP2P" || { echo "ERROR: 0005 marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
