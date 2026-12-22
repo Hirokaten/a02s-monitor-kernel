@@ -24,28 +24,44 @@ Idempotent; fails loudly if it cannot find exactly one stub to replace.
 import re
 import sys
 
-MARKER = "HACKERPHONE DRAFT v2 (STA+MON"
+MARKER = "HACKERPHONE DRAFT"
 
-NEW_FUNC = r"""int hdd_mon_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
+NEW_FUNC = r"""/* HACKERPHONE DRAFT v3 (STA+MON injection, deferred to process context) ------
+ * The monitor netdev xmit runs in atomic/softirq context (qdisc lock held). A
+ * direct sme_sendAction() there fails: vos_lock_acquire() returns E_FAULT when
+ * in_interrupt() is true -> sme_AcquireGlobalLock -> eHAL_STATUS_INVALID_PARAMETER
+ * (12). So copy the injected 802.11 frame and defer the sme_sendAction() call to a
+ * workqueue, which runs in process context where the SME global mutex can be held.
+ * Guard: only when a STA adapter exists (absent in pure con_mode=4 monitor). */
+struct hp_mon_tx {
+   struct work_struct work;
+   tHalHandle hHal;
+   v_U8_t *buf;
+   v_U32_t len;
+   v_U8_t sessionId;
+};
+
+static void hp_mon_tx_worker(struct work_struct *w)
 {
-   /* HACKERPHONE DRAFT v2 (STA+MON injection) ---------------------------------
-    * Stock prima drops frames injected at the monitor netdev (hence 0%% aireplay).
-    * In STA+MON concurrency an associated STA session exists; forward the injected
-    * 802.11 frame to it via sme_sendAction() - the same call the driver uses to TX
-    * action frames on a station session (see __wlan_hdd_mgmt_tx, wlan_hdd_p2p.c).
-    * Guard: only when a STA adapter is present (absent in pure con_mode=4 monitor,
-    * so that case still takes the stock drop). Radiotap header stripped if present.
-    * Limits: firmware likely only accepts own-session frames, NOT arbitrary spoofed
-    * injection; the gated on-air test on our own AP will decide what really goes. */
+   struct hp_mon_tx *t = container_of(w, struct hp_mon_tx, work);
+   eHalStatus st;
+   printk(KERN_ERR "HACKERPHONE_WQ: sme_sendAction session=%d len=%u (process ctx)\n",
+          (int)t->sessionId, (unsigned int)t->len);
+   st = sme_sendAction(t->hHal, t->sessionId, t->buf, t->len, 0, 1 /*noack*/);
+   printk(KERN_ERR "HACKERPHONE_WQ: sme_sendAction returned %d\n", (int)st);
+   kfree(t->buf);
+   kfree(t);
+}
+
+int hdd_mon_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
+{
    hdd_adapter_t *pMonAdapter = WLAN_HDD_GET_PRIV_PTR(dev);
    hdd_adapter_t *pStaAdapter = NULL;
    hdd_context_t *pHddCtx = NULL;
+   struct hp_mon_tx *t;
    v_U8_t *buf;
    v_U32_t len;
-   eHalStatus halStatus;
 
-   /* HACKERPHONE printk probe: raw printk ALWAYS reaches dmesg (bypasses the
-    * wlan VOS_TRACE module/level filter that hid the earlier HDD_DATA logs). */
    printk(KERN_ERR "HACKERPHONE_XMIT: ENTERED skb_len=%u\n",
           (unsigned int)(skb ? skb->len : 0));
 
@@ -76,21 +92,29 @@ NEW_FUNC = r"""int hdd_mon_hard_start_xmit(struct sk_buff *skb, struct net_devic
    if (len < 24)   /* shorter than an 802.11 MAC header: nothing sensible to TX */
       goto drop;
 
-   printk(KERN_ERR "HACKERPHONE_XMIT: calling sme_sendAction session=%d len=%u\n",
-          (int)pStaAdapter->sessionId, (unsigned int)len);
-   halStatus = sme_sendAction(WLAN_HDD_GET_HAL_CTX(pStaAdapter),
-                      pStaAdapter->sessionId, buf, len, 0, 1 /*noack*/);
-   printk(KERN_ERR "HACKERPHONE_XMIT: sme_sendAction returned %d\n", (int)halStatus);
-   if (eHAL_STATUS_SUCCESS != halStatus)
+   /* Defer to process context (see header comment). GFP_ATOMIC: we are atomic. */
+   t = kmalloc(sizeof(*t), GFP_ATOMIC);
+   if (t == NULL)
       goto drop;
+   t->buf = kmalloc(len, GFP_ATOMIC);
+   if (t->buf == NULL) {
+      kfree(t);
+      goto drop;
+   }
+   memcpy(t->buf, buf, len);
+   t->len = len;
+   t->sessionId = pStaAdapter->sessionId;
+   t->hHal = WLAN_HDD_GET_HAL_CTX(pStaAdapter);
+   INIT_WORK(&t->work, hp_mon_tx_worker);
+   printk(KERN_ERR "HACKERPHONE_XMIT: deferring inject to workqueue session=%d len=%u\n",
+          (int)t->sessionId, (unsigned int)len);
+   schedule_work(&t->work);
+
    kfree_skb(skb);
    return NETDEV_TX_OK;
 
 drop:
    printk(KERN_ERR "HACKERPHONE_XMIT: DROP path taken\n");
-   VOS_TRACE( VOS_MODULE_ID_HDD_DATA, VOS_TRACE_LEVEL_ERROR,
-           "%s: Packet Rcvd at Monitor interface,"
-             " Dropping the packet",__func__);
    kfree_skb(skb);
    return NETDEV_TX_OK;
 }"""
