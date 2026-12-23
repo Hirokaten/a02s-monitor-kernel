@@ -63,26 +63,32 @@ static void hp_inj_tx_worker(struct work_struct *w)
    kfree(t);
 }
 
-/* first adapter that owns an open SME session (SoftAP / P2P-GO / STA) */
+/* first adapter that owns a session (SoftAP / P2P-GO / STA). Logs every adapter
+ * so we can see device_mode / sessionId / event_flags when selection is unclear. */
 static hdd_adapter_t *hp_find_session_adapter(hdd_context_t *ctx)
 {
    hdd_adapter_list_node_t *node = NULL, *next = NULL;
    VOS_STATUS status;
-   hdd_adapter_t *a;
+   hdd_adapter_t *a, *cand = NULL;
    if (ctx == NULL)
       return NULL;
    status = hdd_get_front_adapter(ctx, &node);
    while (node != NULL && status == VOS_STATUS_SUCCESS) {
       a = node->pAdapter;
-      if (a != NULL && test_bit(SME_SESSION_OPENED, &a->event_flags) &&
-          (a->device_mode == WLAN_HDD_SOFTAP ||
-           a->device_mode == WLAN_HDD_P2P_GO ||
-           a->device_mode == WLAN_HDD_INFRA_STATION))
-         return a;
+      if (a != NULL) {
+         printk(KERN_ERR "HACKERPHONE_INJ: adapter mode=%d sessionId=%d flags=0x%lx\n",
+                (int)a->device_mode, (int)a->sessionId,
+                (unsigned long)a->event_flags);
+         if (cand == NULL && a->sessionId != 0xFF &&
+             (a->device_mode == WLAN_HDD_SOFTAP ||
+              a->device_mode == WLAN_HDD_P2P_GO ||
+              a->device_mode == WLAN_HDD_INFRA_STATION))
+            cand = a;
+      }
       status = hdd_get_next_adapter(ctx, node, &next);
       node = next;
    }
-   return NULL;
+   return cand;
 }
 
 static ssize_t hp_inject_write(struct file *file, const char __user *ubuf,
