@@ -24,6 +24,7 @@ on:
       - 'patches/0006-hackerphone-mgmt-inject-selfsta-fallback.py'
       - 'patches/0007-hackerphone-proc-inject-ap.py'
       - 'patches/0008-hackerphone-selfsta-nosession-tx.py'
+      - 'patches/0009-hackerphone-proc-shoot-chan.py'
 
 permissions:
   contents: read
@@ -109,6 +110,11 @@ jobs:
           echo "=== patched limP2P.c session-less self-STA TX ==="
           grep -n 'HACKERPHONE 0008' "$LIMP2P" || { echo "ERROR: 0008 marker missing"; exit 1; }
           grep -n 'HAL_USE_SELF_STA_REQUESTED_MASK' "$LIMP2P" || { echo "ERROR: 0008 self-STA flag missing"; exit 1; }
+          # --- APPLY 0009: /proc/hp_shoot = channel-park (ROC) + inject in one write ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0009-hackerphone-proc-shoot-chan.py" "$MAIN"
+          echo "=== patched wlan_hdd_main.c /proc/hp_shoot ==="
+          grep -n 'HACKERPHONE 0009' "$MAIN" || { echo "ERROR: 0009 marker missing"; exit 1; }
+          grep -n 'sme_RemainOnChannel' "$MAIN" || { echo "ERROR: 0009 ROC call missing"; exit 1; }
 
       - name: Install dependencies
         run: |
