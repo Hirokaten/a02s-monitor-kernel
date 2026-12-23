@@ -23,6 +23,7 @@ on:
       - 'patches/0005-hackerphone-fw-txcomplete-probe.py'
       - 'patches/0006-hackerphone-mgmt-inject-selfsta-fallback.py'
       - 'patches/0007-hackerphone-proc-inject-ap.py'
+      - 'patches/0008-hackerphone-selfsta-nosession-tx.py'
 
 permissions:
   contents: read
@@ -103,6 +104,11 @@ jobs:
           python3 "$GITHUB_WORKSPACE/repo/patches/0007-hackerphone-proc-inject-ap.py" "$MAIN"
           echo "=== patched wlan_hdd_main.c /proc inject entry ==="
           grep -n 'HACKERPHONE 0007' "$MAIN" || { echo "ERROR: 0007 marker missing"; exit 1; }
+          # --- APPLY 0008: session-less injection via self-STA (no network joined) ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0008-hackerphone-selfsta-nosession-tx.py" "$LIMP2P"
+          echo "=== patched limP2P.c session-less self-STA TX ==="
+          grep -n 'HACKERPHONE 0008' "$LIMP2P" || { echo "ERROR: 0008 marker missing"; exit 1; }
+          grep -n 'HAL_USE_SELF_STA_REQUESTED_MASK' "$LIMP2P" || { echo "ERROR: 0008 self-STA flag missing"; exit 1; }
 
       - name: Install dependencies
         run: |
