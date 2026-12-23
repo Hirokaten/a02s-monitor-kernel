@@ -22,6 +22,7 @@ on:
       - 'patches/0004-hackerphone-p2psend-probe.py'
       - 'patches/0005-hackerphone-fw-txcomplete-probe.py'
       - 'patches/0006-hackerphone-mgmt-inject-selfsta-fallback.py'
+      - 'patches/0007-hackerphone-proc-inject-ap.py'
 
 permissions:
   contents: read
@@ -98,6 +99,10 @@ jobs:
           python3 "$GITHUB_WORKSPACE/repo/patches/0006-hackerphone-mgmt-inject-selfsta-fallback.py" "$WDIDP"
           echo "=== patched wlan_qct_wdi_dp.c mgmt-inject self-sta fallback ==="
           grep -n 'HACKERPHONE 0006' "$WDIDP" || { echo "ERROR: 0006 marker missing"; exit 1; }
+          # --- APPLY 0007: /proc inject entry (SoftAP/AP-mode injection) ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0007-hackerphone-proc-inject-ap.py" "$MAIN"
+          echo "=== patched wlan_hdd_main.c /proc inject entry ==="
+          grep -n 'HACKERPHONE 0007' "$MAIN" || { echo "ERROR: 0007 marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
