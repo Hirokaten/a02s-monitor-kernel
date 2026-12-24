@@ -28,6 +28,7 @@ on:
       - 'patches/0010-hackerphone-proc-beacon-loop.py'
       - 'patches/0011-hackerphone-shoot-noroc-associated.py'
       - 'patches/0012-hackerphone-arbitrary-source-mac.py'
+      - 'patches/0013-hackerphone-sta-mon-scc-start.py'
 
 permissions:
   contents: read
@@ -133,6 +134,11 @@ jobs:
           echo "=== patched wlan_qct_wdi_dp.c arbitrary-source-mac ==="
           grep -n 'HACKERPHONE 0012' "$WDIDP" || { echo "ERROR: 0012 marker missing"; exit 1; }
           grep -n 'arbitrary SOURCE MAC' "$WDIDP" || { echo "ERROR: 0012 fallback missing"; exit 1; }
+          # --- APPLY 0013: /proc/hp_monstart = start native STA+MON (STA_MONITOR_SCC) monitor while associated ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0013-hackerphone-sta-mon-scc-start.py" "$MAIN"
+          echo "=== patched wlan_hdd_main.c /proc/hp_monstart (STA+MON SCC start) ==="
+          grep -n 'HACKERPHONE 0013' "$MAIN" || { echo "ERROR: 0013 marker missing"; exit 1; }
+          grep -n 'hp_monstart_fops' "$MAIN" || { echo "ERROR: 0013 monstart fops missing"; exit 1; }
 
       - name: Install dependencies
         run: |
