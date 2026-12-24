@@ -25,6 +25,7 @@ on:
       - 'patches/0007-hackerphone-proc-inject-ap.py'
       - 'patches/0008-hackerphone-selfsta-nosession-tx.py'
       - 'patches/0009-hackerphone-proc-shoot-chan.py'
+      - 'patches/0010-hackerphone-proc-beacon-loop.py'
 
 permissions:
   contents: read
@@ -115,6 +116,11 @@ jobs:
           echo "=== patched wlan_hdd_main.c /proc/hp_shoot ==="
           grep -n 'HACKERPHONE 0009' "$MAIN" || { echo "ERROR: 0009 marker missing"; exit 1; }
           grep -n 'sme_RemainOnChannel' "$MAIN" || { echo "ERROR: 0009 ROC call missing"; exit 1; }
+          # --- APPLY 0010: /proc/hp_beacon = one long ROC + in-kernel ~100ms beacon loop ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0010-hackerphone-proc-beacon-loop.py" "$MAIN"
+          echo "=== patched wlan_hdd_main.c /proc/hp_beacon ==="
+          grep -n 'HACKERPHONE 0010' "$MAIN" || { echo "ERROR: 0010 marker missing"; exit 1; }
+          grep -n 'hp_beacon_fops' "$MAIN" || { echo "ERROR: 0010 beacon fops missing"; exit 1; }
 
       - name: Install dependencies
         run: |
