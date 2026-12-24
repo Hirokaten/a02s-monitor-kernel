@@ -29,6 +29,7 @@ on:
       - 'patches/0011-hackerphone-shoot-noroc-associated.py'
       - 'patches/0012-hackerphone-arbitrary-source-mac.py'
       - 'patches/0013-hackerphone-sta-mon-scc-start.py'
+      - 'patches/0014-hackerphone-monstart-pin-radio-awake.py'
 
 permissions:
   contents: read
@@ -139,6 +140,11 @@ jobs:
           echo "=== patched wlan_hdd_main.c /proc/hp_monstart (STA+MON SCC start) ==="
           grep -n 'HACKERPHONE 0013' "$MAIN" || { echo "ERROR: 0013 marker missing"; exit 1; }
           grep -n 'hp_monstart_fops' "$MAIN" || { echo "ERROR: 0013 monstart fops missing"; exit 1; }
+          # --- APPLY 0014: pin radio awake (disable BMPS/IMPS/UAPSD) in hp_monstart so SCC capture is stable ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0014-hackerphone-monstart-pin-radio-awake.py" "$MAIN"
+          echo "=== patched wlan_hdd_main.c hp_monstart pin-radio-awake ==="
+          grep -n 'HACKERPHONE 0014' "$MAIN" || { echo "ERROR: 0014 marker missing"; exit 1; }
+          grep -n 'radio pinned awake' "$MAIN" || { echo "ERROR: 0014 PS-disable missing"; exit 1; }
 
       - name: Install dependencies
         run: |
