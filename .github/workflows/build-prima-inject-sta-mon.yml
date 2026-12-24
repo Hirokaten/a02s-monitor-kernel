@@ -27,6 +27,7 @@ on:
       - 'patches/0009-hackerphone-proc-shoot-chan.py'
       - 'patches/0010-hackerphone-proc-beacon-loop.py'
       - 'patches/0011-hackerphone-shoot-noroc-associated.py'
+      - 'patches/0012-hackerphone-arbitrary-source-mac.py'
 
 permissions:
   contents: read
@@ -127,6 +128,11 @@ jobs:
           echo "=== patched wlan_hdd_main.c hp_shoot no-ROC ==="
           grep -n 'HACKERPHONE 0011' "$MAIN" || { echo "ERROR: 0011 marker missing"; exit 1; }
           grep -n 'NO ROC, inject on current channel' "$MAIN" || { echo "ERROR: 0011 no-ROC branch missing"; exit 1; }
+          # --- APPLY 0012: arbitrary SOURCE MAC (addr2) for injected mgmt frames (self-STA branch fallback in WDI_FillTxBd) ---
+          python3 "$GITHUB_WORKSPACE/repo/patches/0012-hackerphone-arbitrary-source-mac.py" "$WDIDP"
+          echo "=== patched wlan_qct_wdi_dp.c arbitrary-source-mac ==="
+          grep -n 'HACKERPHONE 0012' "$WDIDP" || { echo "ERROR: 0012 marker missing"; exit 1; }
+          grep -n 'arbitrary SOURCE MAC' "$WDIDP" || { echo "ERROR: 0012 fallback missing"; exit 1; }
 
       - name: Install dependencies
         run: |
