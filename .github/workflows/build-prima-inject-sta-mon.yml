@@ -30,6 +30,7 @@ on:
       - 'patches/0012-hackerphone-arbitrary-source-mac.py'
       - 'patches/0013-hackerphone-sta-mon-scc-start.py'
       - 'patches/0014-hackerphone-monstart-pin-radio-awake.py'
+      - 'patches/0015-hackerphone-combo-sta2-mon.py'
 
 permissions:
   contents: read
@@ -145,6 +146,12 @@ jobs:
           echo "=== patched wlan_hdd_main.c hp_monstart pin-radio-awake ==="
           grep -n 'HACKERPHONE 0014' "$MAIN" || { echo "ERROR: 0014 marker missing"; exit 1; }
           grep -n 'radio pinned awake' "$MAIN" || { echo "ERROR: 0014 PS-disable missing"; exit 1; }
+          # --- APPLY 0015: widen combo table to STA<=2 + MONITOR (STA+STA+MON on one radio) ---
+          CFG="$GITHUB_WORKSPACE/ksrc/drivers/staging/prima/CORE/HDD/src/wlan_hdd_cfg80211.c"
+          python3 "$GITHUB_WORKSPACE/repo/patches/0015-hackerphone-combo-sta2-mon.py" "$CFG"
+          echo "=== patched wlan_hdd_cfg80211.c combo STA<=2 + MON ==="
+          grep -n 'HACKERPHONE 0015' "$CFG" || { echo "ERROR: 0015 marker missing"; exit 1; }
+          grep -nE 'wlan_hdd_iface_sta_mon_limit|max_interfaces = 3' "$CFG" | head -4 || { echo "ERROR: 0015 combo edit missing"; exit 1; }
 
       - name: Install dependencies
         run: |
