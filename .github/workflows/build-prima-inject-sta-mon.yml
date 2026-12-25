@@ -31,6 +31,7 @@ on:
       - 'patches/0013-hackerphone-sta-mon-scc-start.py'
       - 'patches/0014-hackerphone-monstart-pin-radio-awake.py'
       - 'patches/0015-hackerphone-combo-sta2-mon.py'
+      - 'patches/0016-hackerphone-allow-vif-during-sta-mon.py'
 
 permissions:
   contents: read
@@ -152,6 +153,11 @@ jobs:
           echo "=== patched wlan_hdd_cfg80211.c combo STA<=2 + MON ==="
           grep -n 'HACKERPHONE 0015' "$CFG" || { echo "ERROR: 0015 marker missing"; exit 1; }
           grep -nE 'wlan_hdd_iface_sta_mon_limit|max_interfaces = 3' "$CFG" | head -4 || { echo "ERROR: 0015 combo edit missing"; exit 1; }
+          # --- APPLY 0016: neutralise HDD add_virtual_intf VOS_STA_MON guard (allow vif add during STA+MON) ---
+          P2P="$GITHUB_WORKSPACE/ksrc/drivers/staging/prima/CORE/HDD/src/wlan_hdd_p2p.c"
+          python3 "$GITHUB_WORKSPACE/repo/patches/0016-hackerphone-allow-vif-during-sta-mon.py" "$P2P"
+          echo "=== patched wlan_hdd_p2p.c allow-vif-during-sta-mon ==="
+          grep -n 'HACKERPHONE 0016' "$P2P" || { echo "ERROR: 0016 marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
