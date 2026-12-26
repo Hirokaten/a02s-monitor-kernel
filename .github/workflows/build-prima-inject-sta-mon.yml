@@ -32,6 +32,7 @@ on:
       - 'patches/0014-hackerphone-monstart-pin-radio-awake.py'
       - 'patches/0015-hackerphone-combo-sta2-mon.py'
       - 'patches/0016-hackerphone-allow-vif-during-sta-mon.py'
+      - 'patches/0017-hackerphone-transparent-monitor-setchannel.py'
 
 permissions:
   contents: read
@@ -158,6 +159,12 @@ jobs:
           python3 "$GITHUB_WORKSPACE/repo/patches/0016-hackerphone-allow-vif-during-sta-mon.py" "$P2P"
           echo "=== patched wlan_hdd_p2p.c allow-vif-during-sta-mon ==="
           grep -n 'HACKERPHONE 0016' "$P2P" || { echo "ERROR: 0016 marker missing"; exit 1; }
+          # --- APPLY 0017: transparent monitor (standard set_channel auto-starts SCC capture) ---
+          MAIN="$GITHUB_WORKSPACE/ksrc/drivers/staging/prima/CORE/HDD/src/wlan_hdd_main.c"
+          python3 "$GITHUB_WORKSPACE/repo/patches/0017-hackerphone-transparent-monitor-setchannel.py" "$MAIN" "$CFG"
+          echo "=== patched main.c + cfg80211.c transparent-monitor ==="
+          grep -n 'HACKERPHONE_0017' "$MAIN" || { echo "ERROR: 0017 main.c marker missing"; exit 1; }
+          grep -n 'HACKERPHONE 0017' "$CFG" || { echo "ERROR: 0017 cfg80211.c marker missing"; exit 1; }
 
       - name: Install dependencies
         run: |
